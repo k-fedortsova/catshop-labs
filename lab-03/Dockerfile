@@ -3,9 +3,9 @@ WORKDIR /app
 RUN useradd --system --uid 10001 --create-home appuser \
     && mkdir -p /data \
     && chown -R appuser:appuser /data
-COPY app.py .
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
+COPY --chown=appuser:appuser app.py .
 ENV PORT=8080 \
     PYTHONUNBUFFERED=1 \
     COUNTER_FILE=/data/visits.txt
