@@ -1,0 +1,36 @@
+name: Lab 03 Pipeline
+
+on:
+  push:
+    branches:
+      - lab-03
+
+  pull_request:
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  pipeline:
+    name: Reusable build and test
+    uses: ./.github/workflows/_build-and-test.yml
+
+    with:
+      image: ghcr.io/${{ github.repository_owner }}/catshop-lab-03
+      tag: sha-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+      publish: ${{ github.event_name == 'push' && github.ref == 'refs/heads/lab-03' }}
+      python-version: "3.12"
+
+  report:
+    name: Read reusable workflow output
+    needs: pipeline
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Display image information
+        run: |
+          echo "Image: ${{ needs.pipeline.outputs.image }}"
+          echo "Digest: ${{ needs.pipeline.outputs.digest }}"
