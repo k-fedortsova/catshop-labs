@@ -10,12 +10,34 @@ on:
   pull_request:
 
   workflow_dispatch:
+    inputs:
+      hold:
+        description: Hold this run to demonstrate concurrency cancellation
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
   packages: write
 
+concurrency:
+  group: lab-03-${{ github.ref }}-${{ github.event_name == 'push' && 'publish' || 'nonpublish' }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
+
 jobs:
+  concurrency-demo:
+    name: Concurrency cancellation demonstration
+    if: github.event_name == 'workflow_dispatch' && inputs.hold
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Hold workflow for cancellation test
+        run: |
+          echo "This run is intentionally waiting."
+          echo "A newer non-publishing run on this ref can cancel it."
+          sleep 180
+
   pipeline:
     name: Reusable build and test
     uses: ./.github/workflows/_build-and-test.yml
