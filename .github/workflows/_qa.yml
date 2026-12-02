@@ -1,0 +1,104 @@
+name: Reusable Lab 03 QA
+
+on:
+  workflow_call:
+    inputs:
+      image:
+        description: Full GHCR image name
+        required: true
+        type: string
+
+      digest:
+        description: SHA-256 digest of the published image
+        required: true
+        type: string
+
+      profile:
+        description: QA environment (default or partner)
+        required: true
+        type: string
+
+      python-version:
+        description: Python version for QA tests
+        required: false
+        default: "3.12"
+        type: string
+
+    secrets:
+      ghcr-token:
+        description: Token used to pull the image from GHCR
+        required: true
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  qa:
+    name: Automated QA (${{ inputs.profile }})
+    runs-on: ubuntu-latest
+
+    env:
+      QA_IMAGE: ${{ inputs.image }}@${{ inputs.digest }}
+      QA_PROFILE: ${{ inputs.profile }}
+      QA_BASE_URL: http://localhost:8080
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ inputs.python-version }}
+
+      - name: Install QA dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r lab-03/requirements.txt
+          python -m pip install -r lab-03/requirements-dev.txt
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.ghcr-token }}
+
+      - name: Pull published image by digest
+        run: docker pull "$QA_IMAGE"
+
+      - name: Start QA stack
+        run: |
+          if [ "$QA_PROFILE" = "partner" ]; then
+            docker compose \
+              --profile partner \
+              -f lab-03/qa/compose.qa.yaml \
+              up -d --wait
+          else
+            docker compose \
+              -f lab-03/qa/compose.qa.yaml \
+              up -d --wait
+          fi
+
+      - name: Run QA suite
+        run: |
+          python -m pytest lab-03/qa -v \
+            --junitxml="qa-${QA_PROFILE}.xml"
+
+      - name: Upload QA report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qa-report-${{ inputs.profile }}
+          path: qa-${{ inputs.profile }}.xml
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Tear down QA stack
+        if: always()
+        run: |
+          docker compose \
+            --profile partner \
+            -f lab-03/qa/compose.qa.yaml \
+            down -v --remove-orphans
