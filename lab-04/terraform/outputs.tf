@@ -1,6 +1,6 @@
 output "url" {
-  description = "Local URL exposed by the nginx reverse proxy."
-  value       = "http://127.0.0.1:${var.port}"
+  description = "Public URL assigned to this GitHub account by the course server."
+  value       = "https://grizik.tech/k-fedortsova/"
 }
 
 output "web_containers" {
