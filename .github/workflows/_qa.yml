@@ -29,14 +29,14 @@ on:
         description: Token used to pull the image from GHCR
         required: true
 
-permissions:
-  contents: read
-  packages: read
-
 jobs:
   qa:
     name: Automated QA (${{ inputs.profile }})
     runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      packages: read
 
     env:
       QA_IMAGE: ${{ inputs.image }}@${{ inputs.digest }}
