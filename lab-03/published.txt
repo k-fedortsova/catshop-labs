@@ -1,1 +1,1 @@
-ghcr.io/k-fedortsova/catshop-lab-03@sha256:8a2b37977439ab3128d26e610f390b9dc7649200e48a72dbf654cd37a8a6dfb3
+ghcr.io/k-fedortsova/catshop-lab-03@sha256:efd357af9e4b3395d1af896c9ce7181ceef9da1054f7ccf467550612ebdf1572
