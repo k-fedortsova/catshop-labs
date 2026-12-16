@@ -105,9 +105,8 @@ resource "docker_container" "proxy" {
   upload {
     file = "/etc/nginx/conf.d/default.conf"
     content = templatefile("${path.module}/nginx.conf.tftpl", {
-      web_0    = docker_container.web[0].name
-      web_1    = docker_container.web[1].name
-      app_port = 8080
+      web_hosts = docker_container.web[*].name
+      app_port  = 8080
     })
   }
 }
