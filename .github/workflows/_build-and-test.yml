@@ -35,11 +35,12 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 jobs:
   test:
     name: Run tests
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
 
     steps:
@@ -67,6 +68,9 @@ jobs:
   image:
     name: Build Docker image
     needs: test
+    permissions:
+      contents: read
+      packages: write
     runs-on: ubuntu-latest
 
     outputs:
