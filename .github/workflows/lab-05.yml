@@ -170,31 +170,27 @@ jobs:
       - name: Apply edge front door
         run: terraform -chdir=lab-05/edge apply -no-color -input=false -auto-approve
 
-  integration:
-    name: deploy integration
-    if: github.event_name != 'pull_request'
-    needs: [resolve, edge]
-    runs-on: ubuntu-24.04
-    outputs:
-      config_hash: ${{ steps.verify.outputs.config_hash }}
-    environment:
-      name: integration
-      url: https://grizik.tech/${{ github.repository_owner }}/integration/
-    permissions:
-      contents: read
-      id-token: write
-      packages: read
-    env:
-      TF_VAR_db_password: ${{ secrets.DB_PASSWORD }}
-      TF_VAR_app_secret: ${{ secrets.APP_SECRET }}
-      TF_VAR_cat_greeting: ${{ vars.CAT_GREETING }}
-    steps:
-      - uses: actions/checkout@v4
+      - name: Diagnose integration endpoints
+        env:
+          BASE_URL: https://grizik.tech/${{ github.repository_owner }}/integration
+        shell: bash
+        run: |
+          set -uo pipefail
 
-      - uses: hashicorp/setup-terraform@v3
-        with:
-          terraform_version: "1.10.5"
-          terraform_wrapper: false
+          echo "Checking integration endpoints..."
+          echo "Base URL: $BASE_URL"
+
+          for endpoint in health ready version whoami cats visits; do
+            echo
+            echo "========================================"
+            echo "Endpoint: /$endpoint"
+            echo "========================================"
+
+            curl --silent --show-error \
+              --max-time 15 \
+              --write-out "\nHTTP status: %{http_code}\n" \
+              "$BASE_URL/$endpoint" || true
+          done
 
       - name: Obtain one-hour Docker certificate
         id: cert
