@@ -77,13 +77,6 @@ jobs:
 
       - uses: docker/setup-buildx-action@v3
 
-      - name: Log in to GHCR
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
       - name: Build and push exactly once
         id: build
         uses: docker/build-push-action@v6
@@ -125,6 +118,7 @@ jobs:
     if: github.event_name != 'pull_request'
     needs: [resolve]
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: read
       id-token: write
@@ -172,7 +166,6 @@ jobs:
             -backend-config="unlock_address=${{ steps.state.outputs.lock_address }}"
 
       - name: Apply edge front door
-        shell: bash
         run: |
           terraform -chdir=lab-05/edge apply \
             -no-color -input=false -auto-approve
@@ -184,6 +177,7 @@ jobs:
       - resolve
       - edge
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     environment:
       name: integration
       url: https://grizik.tech/${{ github.repository_owner }}/integration/
@@ -248,46 +242,6 @@ jobs:
             -var="git_sha=${GITHUB_SHA}" \
             -var="public_url=https://grizik.tech/${GITHUB_REPOSITORY_OWNER}/integration/"
 
-      - name: Diagnose integration containers and proxies
-        if: always() && steps.cert.outcome == 'success'
-        shell: bash
-        run: |
-          set +e
-
-          echo "===== CONTAINERS ====="
-          docker ps -a --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}'
-
-          echo "===== EDGE NGINX CONFIG ====="
-          docker exec catshop-lab-05-edge nginx -T
-
-          echo "===== EDGE LOGS ====="
-          docker logs --tail 100 catshop-lab-05-edge
-
-          echo "===== EDGE NGINX ERROR LOG ====="
-          docker exec catshop-lab-05-edge \
-            sh -c 'tail -n 100 /var/log/nginx/error.log'
-
-          echo "===== INTEGRATION PROXY CONFIG ====="
-          docker exec catshop-lab-05-integration-proxy nginx -T
-
-          echo "===== INTEGRATION PROXY LOGS ====="
-          docker logs --tail 100 catshop-lab-05-integration-proxy
-
-          echo "===== INTEGRATION NGINX ERROR LOG ====="
-          docker exec catshop-lab-05-integration-proxy \
-            sh -c 'tail -n 100 /var/log/nginx/error.log'
-
-          echo "===== APP 0 LOGS ====="
-          docker logs --tail 100 catshop-lab-05-integration-app-0
-
-          echo "===== APP 1 LOGS ====="
-          docker logs --tail 100 catshop-lab-05-integration-app-1
-
-          echo "===== DATABASE LOGS ====="
-          docker logs --tail 60 catshop-lab-05-integration-postgres
-
-          echo "===== EDGE NETWORK ====="
-          docker network inspect catshop-lab-05-edge-network
 
       - name: Verify integration endpoints and both replicas
         id: verify
@@ -345,6 +299,7 @@ jobs:
       - resolve
       - integration
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     environment:
       name: prod
       url: https://grizik.tech/${{ github.repository_owner }}/prod/
