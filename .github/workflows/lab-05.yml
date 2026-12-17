@@ -6,10 +6,12 @@ on:
     paths:
       - "lab-05/**"
       - ".github/workflows/lab-05.yml"
+
   pull_request:
     paths:
       - "lab-05/**"
       - ".github/workflows/lab-05.yml"
+
   workflow_dispatch:
     inputs:
       clear_space:
@@ -20,6 +22,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: lab-05-shared-state
+  cancel-in-progress: false
+
 jobs:
   validate:
     name: validate configuration (PR only)
@@ -27,22 +33,27 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: "1.10.5"
           terraform_wrapper: false
+
       - name: Check Terraform formatting
         run: terraform fmt -check -recursive lab-05
+
       - name: Initialize and validate all Terraform roots without remote state
         shell: bash
         run: |
           set -euo pipefail
+
           for root in lab-05/edge lab-05/envs/integration lab-05/envs/prod; do
             echo "::group::${root}"
             terraform -chdir="$root" init -backend=false -input=false -no-color
             terraform -chdir="$root" validate -no-color
             echo "::endgroup::"
           done
+
       - name: Check application Python syntax
         run: python -m py_compile lab-05/app/app.py
 
@@ -58,16 +69,20 @@ jobs:
       digest: ${{ steps.build.outputs.digest }}
     steps:
       - uses: actions/checkout@v4
+
       - name: Define lowercase GHCR image name
         id: image
         shell: bash
         run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
       - uses: docker/setup-buildx-action@v3
+
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Build and push exactly once
         id: build
         uses: docker/build-push-action@v6
@@ -99,6 +114,7 @@ jobs:
           test -n "$IMAGE"
           test -n "$DIGEST"
           [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+
           echo "image_ref=${IMAGE}@${DIGEST}" >> "$GITHUB_OUTPUT"
           echo "Promoting ${IMAGE}@${DIGEST}"
 
@@ -112,38 +128,45 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@v4
+
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: "1.10.5"
           terraform_wrapper: false
+
       - name: Obtain one-hour Docker certificate
         id: cert
         uses: kse-ci-cd-basics-course/catshop-grader/catshop-cert@v1
         with:
           signer: https://grizik.tech
+
       - name: Clear the old Lab 4 containers when explicitly requested
         if: github.event_name == 'workflow_dispatch' && inputs.clear_space
         shell: bash
         run: |
           set -euo pipefail
           ids="$(docker ps -aq)"
+
           if [ -n "$ids" ]; then
             docker rm -f $ids
           else
             echo "No existing containers to remove."
           fi
+
       - name: Obtain edge state credentials
         id: state
         uses: kse-ci-cd-basics-course/catshop-grader/catshop-state@v1
         with:
           login: ${{ steps.cert.outputs.login }}
           state_name: lab-05-edge
+
       - name: Initialize edge state
         run: |
           terraform -chdir=lab-05/edge init -no-color -reconfigure \
             -backend-config="address=${{ steps.state.outputs.address }}" \
             -backend-config="lock_address=${{ steps.state.outputs.lock_address }}" \
             -backend-config="unlock_address=${{ steps.state.outputs.lock_address }}"
+
       - name: Apply edge front door
         run: terraform -chdir=lab-05/edge apply -no-color -input=false -auto-approve
 
@@ -167,33 +190,39 @@ jobs:
       TF_VAR_cat_greeting: ${{ vars.CAT_GREETING }}
     steps:
       - uses: actions/checkout@v4
+
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: "1.10.5"
           terraform_wrapper: false
+
       - name: Obtain one-hour Docker certificate
         id: cert
         uses: kse-ci-cd-basics-course/catshop-grader/catshop-cert@v1
         with:
           signer: https://grizik.tech
+
       - name: Obtain integration state credentials
         id: state
         uses: kse-ci-cd-basics-course/catshop-grader/catshop-state@v1
         with:
           login: ${{ steps.cert.outputs.login }}
           state_name: lab-05-integration
+
       - name: Log in to GHCR for the remote Docker image pull
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Initialize integration state
         run: |
           terraform -chdir=lab-05/envs/integration init -no-color -reconfigure \
             -backend-config="address=${{ steps.state.outputs.address }}" \
             -backend-config="lock_address=${{ steps.state.outputs.lock_address }}" \
             -backend-config="unlock_address=${{ steps.state.outputs.lock_address }}"
+
       - name: Apply integration using the resolved digest
         env:
           IMAGE_REF: ${{ needs.resolve.outputs.image_ref }}
@@ -204,6 +233,7 @@ jobs:
             -var="image_digest=${IMAGE_DIGEST}" \
             -var="git_sha=${GITHUB_SHA}" \
             -var="public_url=https://grizik.tech/${GITHUB_REPOSITORY_OWNER}/integration/"
+
       - name: Verify integration endpoints and both replicas
         id: verify
         shell: bash
@@ -212,19 +242,29 @@ jobs:
         run: |
           set -euo pipefail
           base="https://grizik.tech/${GITHUB_REPOSITORY_OWNER}/integration"
+
           for attempt in $(seq 1 60); do
             if curl --fail --silent "$base/ready" | jq -e '.ready == true' >/dev/null; then
               break
             fi
             sleep 2
           done
+
           curl --fail --silent --show-error "$base/health"
-          curl --fail --silent --show-error "$base/ready" | tee /tmp/integration-ready.json | jq -e '.ready == true'
+          curl --fail --silent --show-error "$base/ready" \
+            | tee /tmp/integration-ready.json \
+            | jq -e '.ready == true'
+
           echo "config_hash=$(jq -r '.config' /tmp/integration-ready.json)" >> "$GITHUB_OUTPUT"
-          curl --fail --silent --show-error "$base/version" | tee /tmp/integration-version.json | jq -e --arg digest "$IMAGE_DIGEST" '.digest == $digest'
+
+          curl --fail --silent --show-error "$base/version" \
+            | tee /tmp/integration-version.json \
+            | jq -e --arg digest "$IMAGE_DIGEST" '.digest == $digest'
+
           for attempt in $(seq 1 20); do
             curl --fail --silent --show-error "$base/whoami" | jq -r '.instance'
           done | sort -u > /tmp/integration-instances.txt
+
           test "$(wc -l < /tmp/integration-instances.txt)" -ge 2
           cat /tmp/integration-instances.txt
 
@@ -248,33 +288,39 @@ jobs:
       TF_VAR_cat_greeting: ${{ vars.CAT_GREETING }}
     steps:
       - uses: actions/checkout@v4
+
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: "1.10.5"
           terraform_wrapper: false
+
       - name: Obtain one-hour Docker certificate
         id: cert
         uses: kse-ci-cd-basics-course/catshop-grader/catshop-cert@v1
         with:
           signer: https://grizik.tech
+
       - name: Obtain production state credentials
         id: state
         uses: kse-ci-cd-basics-course/catshop-grader/catshop-state@v1
         with:
           login: ${{ steps.cert.outputs.login }}
           state_name: lab-05-prod
+
       - name: Log in to GHCR for the remote Docker image pull
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Initialize production state
         run: |
           terraform -chdir=lab-05/envs/prod init -no-color -reconfigure \
             -backend-config="address=${{ steps.state.outputs.address }}" \
             -backend-config="lock_address=${{ steps.state.outputs.lock_address }}" \
             -backend-config="unlock_address=${{ steps.state.outputs.lock_address }}"
+
       - name: Apply production using the exact integration digest
         env:
           IMAGE_REF: ${{ needs.resolve.outputs.image_ref }}
@@ -285,6 +331,7 @@ jobs:
             -var="image_digest=${IMAGE_DIGEST}" \
             -var="git_sha=${GITHUB_SHA}" \
             -var="public_url=https://grizik.tech/${GITHUB_REPOSITORY_OWNER}/prod/"
+
       - name: Verify production endpoints and both replicas
         shell: bash
         env:
@@ -293,18 +340,28 @@ jobs:
         run: |
           set -euo pipefail
           base="https://grizik.tech/${GITHUB_REPOSITORY_OWNER}/prod"
+
           for attempt in $(seq 1 60); do
             if curl --fail --silent "$base/ready" | jq -e '.ready == true' >/dev/null; then
               break
             fi
             sleep 2
           done
+
           curl --fail --silent --show-error "$base/health"
-          curl --fail --silent --show-error "$base/ready" | tee /tmp/prod-ready.json | jq -e '.ready == true'
+          curl --fail --silent --show-error "$base/ready" \
+            | tee /tmp/prod-ready.json \
+            | jq -e '.ready == true'
+
           test "$(jq -r '.config' /tmp/prod-ready.json)" != "$INTEGRATION_CONFIG_HASH"
-          curl --fail --silent --show-error "$base/version" | tee /tmp/prod-version.json | jq -e --arg digest "$IMAGE_DIGEST" '.digest == $digest'
+
+          curl --fail --silent --show-error "$base/version" \
+            | tee /tmp/prod-version.json \
+            | jq -e --arg digest "$IMAGE_DIGEST" '.digest == $digest'
+
           for attempt in $(seq 1 20); do
             curl --fail --silent --show-error "$base/whoami" | jq -r '.instance'
           done | sort -u > /tmp/prod-instances.txt
+
           test "$(wc -l < /tmp/prod-instances.txt)" -ge 2
           cat /tmp/prod-instances.txt
