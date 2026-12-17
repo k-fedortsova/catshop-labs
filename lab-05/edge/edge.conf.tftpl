@@ -13,8 +13,9 @@ server {
     }
 
     location /integration/ {
-        rewrite ^/integration/(.*)$ /$1 break;
         set $backend ${integration_proxy};
+        rewrite ^/integration/(.*)$ /$1 break;
+
         proxy_pass http://$backend:8080;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
@@ -27,8 +28,9 @@ server {
     }
 
     location /prod/ {
-        rewrite ^/prod/(.*)$ /$1 break;
         set $backend ${prod_proxy};
+        rewrite ^/prod/(.*)$ /$1 break;
+
         proxy_pass http://$backend:8080;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
