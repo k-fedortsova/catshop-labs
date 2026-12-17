@@ -78,7 +78,7 @@ resource "docker_container" "proxy" {
     content = templatefile("${path.module}/proxy.conf.tftpl", {
       app_hosts = docker_container.application[*].name
     })
-    file    = "/etc/nginx/conf.d/default.conf"
+    file = "/etc/nginx/conf.d/default.conf"
   }
 
   networks_advanced {

@@ -20,7 +20,7 @@ resource "docker_container" "front_door" {
       integration_proxy = "catshop-lab-05-integration-proxy"
       prod_proxy        = "catshop-lab-05-prod-proxy"
     })
-    file    = "/etc/nginx/conf.d/default.conf"
+    file = "/etc/nginx/conf.d/default.conf"
   }
 
   ports {
