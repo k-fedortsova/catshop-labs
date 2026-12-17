@@ -77,7 +77,8 @@ jobs:
 
       - uses: docker/setup-buildx-action@v3
 
-      - uses: docker/login-action@v3
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -111,6 +112,7 @@ jobs:
           DIGEST: ${{ needs.build.outputs.digest }}
         run: |
           set -euo pipefail
+
           test -n "$IMAGE"
           test -n "$DIGEST"
           [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
@@ -145,6 +147,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+
           ids="$(docker ps -aq)"
 
           if [ -n "$ids" ]; then
@@ -160,7 +163,15 @@ jobs:
           login: ${{ steps.cert.outputs.login }}
           state_name: lab-05-edge
 
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Initialize edge state
+        shell: bash
         run: |
           terraform -chdir=lab-05/edge init -no-color -reconfigure \
             -backend-config="address=${{ steps.state.outputs.address }}" \
@@ -168,29 +179,37 @@ jobs:
             -backend-config="unlock_address=${{ steps.state.outputs.lock_address }}"
 
       - name: Apply edge front door
-        run: terraform -chdir=lab-05/edge apply -no-color -input=false -auto-approve
-
-      - name: Diagnose integration endpoints
-        env:
-          BASE_URL: https://grizik.tech/${{ github.repository_owner }}/integration
-        shell: bash
         run: |
-          set -uo pipefail
+          terraform -chdir=lab-05/edge apply \
+            -no-color -input=false -auto-approve
 
-          echo "Checking integration endpoints..."
-          echo "Base URL: $BASE_URL"
+  integration:
+    name: deploy integration
+    if: github.event_name != 'pull_request'
+    needs:
+      - resolve
+      - edge
+    runs-on: ubuntu-24.04
+    environment:
+      name: integration
+      url: https://grizik.tech/${{ github.repository_owner }}/integration/
+    permissions:
+      contents: read
+      id-token: write
+      packages: read
+    env:
+      TF_VAR_db_password: ${{ secrets.DB_PASSWORD }}
+      TF_VAR_app_secret: ${{ secrets.APP_SECRET }}
+      TF_VAR_cat_greeting: ${{ vars.CAT_GREETING }}
+    outputs:
+      config_hash: ${{ steps.verify.outputs.config_hash }}
+    steps:
+      - uses: actions/checkout@v4
 
-          for endpoint in health ready version whoami cats visits; do
-            echo
-            echo "========================================"
-            echo "Endpoint: /$endpoint"
-            echo "========================================"
-
-            curl --silent --show-error \
-              --max-time 15 \
-              --write-out "\nHTTP status: %{http_code}\n" \
-              "$BASE_URL/$endpoint" || true
-          done
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.10.5"
+          terraform_wrapper: false
 
       - name: Obtain one-hour Docker certificate
         id: cert
@@ -205,7 +224,7 @@ jobs:
           login: ${{ steps.cert.outputs.login }}
           state_name: lab-05-integration
 
-      - name: Log in to GHCR for the remote Docker image pull
+      - name: Log in to GHCR for remote image pull
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -213,18 +232,23 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Initialize integration state
+        shell: bash
         run: |
           terraform -chdir=lab-05/envs/integration init -no-color -reconfigure \
             -backend-config="address=${{ steps.state.outputs.address }}" \
             -backend-config="lock_address=${{ steps.state.outputs.lock_address }}" \
             -backend-config="unlock_address=${{ steps.state.outputs.lock_address }}"
 
-      - name: Apply integration using the resolved digest
+      - name: Apply integration using resolved digest
         env:
           IMAGE_REF: ${{ needs.resolve.outputs.image_ref }}
           IMAGE_DIGEST: ${{ needs.resolve.outputs.digest }}
+        shell: bash
         run: |
-          terraform -chdir=lab-05/envs/integration apply -no-color -input=false -auto-approve \
+          set -euo pipefail
+
+          terraform -chdir=lab-05/envs/integration apply \
+            -no-color -input=false -auto-approve \
             -var="image=${IMAGE_REF}" \
             -var="image_digest=${IMAGE_DIGEST}" \
             -var="git_sha=${GITHUB_SHA}" \
@@ -237,28 +261,41 @@ jobs:
           IMAGE_DIGEST: ${{ needs.resolve.outputs.digest }}
         run: |
           set -euo pipefail
+
           base="https://grizik.tech/${GITHUB_REPOSITORY_OWNER}/integration"
 
+          ready=false
           for attempt in $(seq 1 60); do
-            if curl --fail --silent "$base/ready" | jq -e '.ready == true' >/dev/null; then
+            if curl --fail --silent "$base/ready" \
+              | jq -e '.ready == true' >/dev/null; then
+              ready=true
               break
             fi
             sleep 2
           done
 
+          if [ "$ready" != "true" ]; then
+            echo "Integration did not become ready."
+            curl --silent --show-error "$base/ready" || true
+            exit 1
+          fi
+
           curl --fail --silent --show-error "$base/health"
+
           curl --fail --silent --show-error "$base/ready" \
             | tee /tmp/integration-ready.json \
             | jq -e '.ready == true'
 
-          echo "config_hash=$(jq -r '.config' /tmp/integration-ready.json)" >> "$GITHUB_OUTPUT"
+          echo "config_hash=$(jq -r '.config' /tmp/integration-ready.json)" \
+            >> "$GITHUB_OUTPUT"
 
           curl --fail --silent --show-error "$base/version" \
             | tee /tmp/integration-version.json \
             | jq -e --arg digest "$IMAGE_DIGEST" '.digest == $digest'
 
           for attempt in $(seq 1 20); do
-            curl --fail --silent --show-error "$base/whoami" | jq -r '.instance'
+            curl --fail --silent --show-error "$base/whoami" \
+              | jq -r '.instance'
           done | sort -u > /tmp/integration-instances.txt
 
           test "$(wc -l < /tmp/integration-instances.txt)" -ge 2
@@ -268,8 +305,10 @@ jobs:
     name: deploy prod
     if: >-
       github.event_name != 'pull_request' &&
-      github.ref == 'refs/heads/main'
-    needs: [resolve, integration]
+      github.ref == 'refs/heads/lab-05'
+    needs:
+      - resolve
+      - integration
     runs-on: ubuntu-24.04
     environment:
       name: prod
@@ -303,7 +342,7 @@ jobs:
           login: ${{ steps.cert.outputs.login }}
           state_name: lab-05-prod
 
-      - name: Log in to GHCR for the remote Docker image pull
+      - name: Log in to GHCR for remote image pull
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -311,6 +350,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Initialize production state
+        shell: bash
         run: |
           terraform -chdir=lab-05/envs/prod init -no-color -reconfigure \
             -backend-config="address=${{ steps.state.outputs.address }}" \
@@ -321,8 +361,12 @@ jobs:
         env:
           IMAGE_REF: ${{ needs.resolve.outputs.image_ref }}
           IMAGE_DIGEST: ${{ needs.resolve.outputs.digest }}
+        shell: bash
         run: |
-          terraform -chdir=lab-05/envs/prod apply -no-color -input=false -auto-approve \
+          set -euo pipefail
+
+          terraform -chdir=lab-05/envs/prod apply \
+            -no-color -input=false -auto-approve \
             -var="image=${IMAGE_REF}" \
             -var="image_digest=${IMAGE_DIGEST}" \
             -var="git_sha=${GITHUB_SHA}" \
@@ -335,28 +379,41 @@ jobs:
           INTEGRATION_CONFIG_HASH: ${{ needs.integration.outputs.config_hash }}
         run: |
           set -euo pipefail
+
           base="https://grizik.tech/${GITHUB_REPOSITORY_OWNER}/prod"
 
+          ready=false
           for attempt in $(seq 1 60); do
-            if curl --fail --silent "$base/ready" | jq -e '.ready == true' >/dev/null; then
+            if curl --fail --silent "$base/ready" \
+              | jq -e '.ready == true' >/dev/null; then
+              ready=true
               break
             fi
             sleep 2
           done
 
+          if [ "$ready" != "true" ]; then
+            echo "Production did not become ready."
+            curl --silent --show-error "$base/ready" || true
+            exit 1
+          fi
+
           curl --fail --silent --show-error "$base/health"
+
           curl --fail --silent --show-error "$base/ready" \
             | tee /tmp/prod-ready.json \
             | jq -e '.ready == true'
 
-          test "$(jq -r '.config' /tmp/prod-ready.json)" != "$INTEGRATION_CONFIG_HASH"
+          prod_hash="$(jq -r '.config' /tmp/prod-ready.json)"
+          test "$prod_hash" != "$INTEGRATION_CONFIG_HASH"
 
           curl --fail --silent --show-error "$base/version" \
             | tee /tmp/prod-version.json \
             | jq -e --arg digest "$IMAGE_DIGEST" '.digest == $digest'
 
           for attempt in $(seq 1 20); do
-            curl --fail --silent --show-error "$base/whoami" | jq -r '.instance'
+            curl --fail --silent --show-error "$base/whoami" \
+              | jq -r '.instance'
           done | sort -u > /tmp/prod-instances.txt
 
           test "$(wc -l < /tmp/prod-instances.txt)" -ge 2
