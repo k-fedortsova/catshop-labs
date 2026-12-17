@@ -2,10 +2,10 @@ resolver 127.0.0.11 valid=10s ipv6=off;
 
 server {
     listen 8080;
+    default_type text/plain;
 
     location = /health {
         return 200 "ok\n";
-        add_header Content-Type text/plain;
     }
 
     location = /integration {
