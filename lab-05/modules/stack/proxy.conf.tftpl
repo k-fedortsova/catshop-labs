@@ -1,0 +1,24 @@
+upstream catshop_application {
+%{ for name in app_hosts ~}
+    server ${name}:8080;
+%{ endfor ~}
+}
+
+server {
+    listen 8080;
+
+    proxy_next_upstream error timeout http_502 http_503 http_504;
+    proxy_connect_timeout 1s;
+
+    location = /health {
+        proxy_pass http://catshop_application/health;
+    }
+
+    location / {
+        proxy_pass http://catshop_application;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Request-ID $request_id;
+    }
+}
