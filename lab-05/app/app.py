@@ -341,6 +341,7 @@ if __name__ == "__main__":
         config_hash(),
         "postgres" if DATABASE_URL else COUNTER_FILE,
     )
+    os.environ["FLASK_RUN_FROM_CLI"] = "false"
     # Threaded, single process. One process is why a counter in memory is a
     # counter, which matters the moment lab 6 adds one.
     app.run(host="0.0.0.0", port=port, threaded=True)

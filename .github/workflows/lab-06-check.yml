@@ -73,31 +73,6 @@ jobs:
           # here would make a grader wait behind the class's applies for
           # nothing.
           wait_for_slot: "false"
-
-      # TEMPORARY: inspect remote container output
-      - name: Debug remote application logs
-        env:
-          DOCKER_HOST: ${{ steps.cert.outputs.docker_host }}
-        run: |
-          echo "===== APPLICATION CONTAINERS ====="
-          docker ps --format 'table {{.Names}}\t{{.Status}}'
-
-          for c in $(docker ps --format '{{.Names}}' | grep 'catshop-lab-05-.*-app-'); do
-            echo ""
-            echo "===== $c: NON-JSON LOGS ====="
-            docker logs --tail 300 "$c" 2>&1 | python3 -c '
-          import sys, json
-          for line in sys.stdin:
-              line = line.rstrip()
-              try:
-                  obj = json.loads(line)
-                  if not isinstance(obj, dict):
-                      raise ValueError()
-              except (json.JSONDecodeError, ValueError):
-                  print(repr(line))
-          '
-          done
-
       - uses: kse-ci-cd-basics-course/catshop-grader/lab-06@v1
         env:
           DOCKER_HOST: ${{ steps.cert.outputs.docker_host }}
