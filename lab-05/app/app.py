@@ -26,6 +26,8 @@ import socket
 import sys
 import time
 import uuid
+import io
+from contextlib import redirect_stdout
 from pathlib import Path
 
 from flask import Flask, g, jsonify, request
@@ -341,7 +343,10 @@ if __name__ == "__main__":
         config_hash(),
         "postgres" if DATABASE_URL else COUNTER_FILE,
     )
-    os.environ["FLASK_RUN_FROM_CLI"] = "true"
-    # Threaded, single process. One process is why a counter in memory is a
-    # counter, which matters the moment lab 6 adds one.
-    app.run(host="0.0.0.0", port=port, threaded=True)
+
+    os.environ["FLASK_RUN_FROM_CLI"] = "false"
+
+    # Suppress Flask's plain-text startup banner.
+    # The JSON logging handler retains its original stdout stream.
+    with redirect_stdout(io.StringIO()):
+        app.run(host="0.0.0.0", port=port, threaded=True)
