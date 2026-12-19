@@ -90,6 +90,12 @@ stdout_handler.addFilter(RequestIdFilter())
 logger.addHandler(stdout_handler)
 logger.propagate = False
 
+# Flask's built-in development server writes plain-text startup and access
+# messages to stderr. The application emits its own structured request logs,
+# so silence Werkzeug to keep every container log line machine-readable.
+logging.getLogger("werkzeug").disabled = True
+app.logger.disabled = True
+
 
 @app.before_request
 def start_request():
