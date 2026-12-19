@@ -20,14 +20,121 @@ Do not change this file in lab 5. Lab 6 changes it, and that is lab 6.
 """
 import hashlib
 import json
+import logging
 import os
 import socket
+import sys
 import time
+import uuid
 from pathlib import Path
 
-from flask import Flask, jsonify, request
+from flask import Flask, g, jsonify, request
+from werkzeug.exceptions import HTTPException
+from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
 
 app = Flask(__name__)
+
+# Keep metric labels bounded: route templates, not raw URLs or query strings.
+REQUESTS = Counter(
+    "app_requests_total",
+    "HTTP requests handled by the application.",
+    ("route", "status"),
+)
+ERRORS = Counter(
+    "app_errors_total",
+    "HTTP 5xx responses produced by the application.",
+    ("route", "status"),
+)
+REQUEST_LATENCY = Histogram(
+    "app_request_seconds",
+    "HTTP request latency in seconds.",
+    ("route",),
+    # Tuned for a small JSON API: useful resolution below 500 ms, plus wider
+    # tail buckets for database connection delays and other slow responses.
+    buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 3.0, 5.0, 10.0),
+)
+
+
+class JsonLogFormatter(logging.Formatter):
+    """Emit one structured JSON object per application log line."""
+
+    def format(self, record):
+        payload = {
+            "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(record.created)),
+            "level": record.levelname.lower(),
+            "message": record.getMessage(),
+            "request_id": getattr(record, "request_id", None),
+        }
+        if record.exc_info:
+            payload["exception"] = self.formatException(record.exc_info)
+        return json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
+
+
+class RequestIdFilter(logging.Filter):
+    """Attach the active request ID to every log record, when available."""
+
+    def filter(self, record):
+        try:
+            record.request_id = getattr(g, "request_id", None)
+        except RuntimeError:
+            record.request_id = None
+        return True
+
+
+logger = logging.getLogger("catshop")
+logger.setLevel(logging.INFO)
+logger.handlers.clear()
+stdout_handler = logging.StreamHandler(sys.stdout)
+stdout_handler.setFormatter(JsonLogFormatter())
+stdout_handler.addFilter(RequestIdFilter())
+logger.addHandler(stdout_handler)
+logger.propagate = False
+
+
+@app.before_request
+def start_request():
+    # Reuse a caller-provided ID, or create one and return it in the response.
+    supplied_id = request.headers.get("X-Request-ID", "").strip()
+    g.request_id = supplied_id[:128] if supplied_id else uuid.uuid4().hex
+    g.request_started_at = time.perf_counter()
+    logger.info("request_started method=%s path=%s", request.method, request.path)
+
+
+@app.after_request
+def finish_request(response):
+    route = request.url_rule.rule if request.url_rule else "unmatched"
+    status = str(response.status_code)
+    elapsed = time.perf_counter() - getattr(g, "request_started_at", time.perf_counter())
+
+    REQUESTS.labels(route=route, status=status).inc()
+    if response.status_code >= 500:
+        ERRORS.labels(route=route, status=status).inc()
+    REQUEST_LATENCY.labels(route=route).observe(elapsed)
+
+    response.headers["X-Request-ID"] = getattr(g, "request_id", "")
+    logger.info(
+        "request_completed method=%s route=%s status=%s duration_seconds=%.6f",
+        request.method,
+        route,
+        status,
+        elapsed,
+    )
+    return response
+
+
+@app.get("/metrics")
+def metrics():
+    """Prometheus scrape endpoint; network access is restricted by edge Nginx."""
+    return generate_latest(), 200, {"Content-Type": CONTENT_TYPE_LATEST}
+
+
+@app.errorhandler(Exception)
+def handle_unexpected_error(exc):
+    # Preserve normal 404/405 responses; they are not application failures.
+    if isinstance(exc, HTTPException):
+        return exc
+    logger.exception("unhandled_application_error")
+    return jsonify(error="internal server error"), 500
 
 # ── what the environment decides ─────────────────────────────────────────────
 # The name of the environment. Deliberately NOT part of the configuration hash
@@ -118,12 +225,12 @@ def init_db():
                     "CREATE TABLE IF NOT EXISTS visits ("
                     "  id serial PRIMARY KEY, at timestamptz DEFAULT now())"
                 )
-            print(f"db ready after {attempt} attempt(s)", flush=True)
+            logger.info("database_ready attempts=%s", attempt)
             return True
         except Exception as exc:  # noqa: BLE001 — any driver error means "not yet"
-            print(f"db not ready ({attempt}/{DB_RETRIES}): {exc}", flush=True)
+            logger.warning("database_not_ready attempt=%s max_attempts=%s error=%s", attempt, DB_RETRIES, str(exc)[:200])
             time.sleep(1)
-    print("giving up on the database — /visits will answer 503", flush=True)
+    logger.error("database_initialization_exhausted; visits will return 503")
     return False
 
 
@@ -221,10 +328,12 @@ if __name__ == "__main__":
     if DATABASE_URL:
         init_db()
     port = int(os.environ.get("PORT", "8080"))
-    print(
-        f"catshop up on {port} env={APP_ENV} config={config_hash()} "
-        f"store={'postgres' if DATABASE_URL else COUNTER_FILE}",
-        flush=True,
+    logger.info(
+        "application_started port=%s env=%s config=%s store=%s",
+        port,
+        APP_ENV,
+        config_hash(),
+        "postgres" if DATABASE_URL else COUNTER_FILE,
     )
     # Threaded, single process. One process is why a counter in memory is a
     # counter, which matters the moment lab 6 adds one.
