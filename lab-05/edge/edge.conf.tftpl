@@ -12,6 +12,15 @@ server {
         return 301 /integration/;
     }
 
+    location ~ ^/integration/metrics(?:/|$) {
+        if ($http_x_forwarded_for != "") { return 403; }
+        set $backend ${integration_proxy};
+        rewrite ^/integration/(.*)$ /$1 break;
+        proxy_pass http://$backend:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Request-ID $request_id;
+    }
+
     location /integration/ {
         set $backend ${integration_proxy};
         rewrite ^/integration/(.*)$ /$1 break;
@@ -25,6 +34,15 @@ server {
 
     location = /prod {
         return 301 /prod/;
+    }
+
+    location ~ ^/prod/metrics(?:/|$) {
+        if ($http_x_forwarded_for != "") { return 403; }
+        set $backend ${prod_proxy};
+        rewrite ^/prod/(.*)$ /$1 break;
+        proxy_pass http://$backend:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Request-ID $request_id;
     }
 
     location /prod/ {

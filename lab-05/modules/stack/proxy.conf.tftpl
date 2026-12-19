@@ -14,6 +14,14 @@ server {
         proxy_pass http://catshop_application/health;
     }
 
+%{ for index, name in app_hosts ~}
+    location = /metrics/${index} {
+        proxy_pass http://${name}:8080/metrics;
+        proxy_set_header Host $host;
+        proxy_set_header X-Request-ID $request_id;
+    }
+%{ endfor ~}
+
     location / {
         proxy_pass http://catshop_application;
         proxy_set_header Host $host;
