@@ -6,3 +6,4 @@
 *.tfstate.*
 .terraform.lock.hcl.bak
 crash.log
+crash.*
